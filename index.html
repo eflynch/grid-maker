@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crossword Builder</title>
+<style>
+:root{
+  --ink:#111; --paper:#fff; --ui:#f3f3f0; --edge:#c9c9c4; --muted:#666;
+  --accent:#2a6fdb; --sel:#cfe0ff; --lock:#ffd866; --warn:#b3261e;
+}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 -apple-system,system-ui,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:#e6e6e2;display:flex;min-height:100vh}
+#panel{width:390px;flex:none;background:var(--ui);border-right:1px solid var(--edge);padding:14px;display:flex;flex-direction:column;gap:10px;height:100vh;position:sticky;top:0;overflow:auto}
+#panel h1{font-size:16px;margin:0}
+#panel label{font-size:12px;color:var(--muted);display:block}
+#panel input[type=text],#panel input[type=number]{width:100%;padding:5px 7px;border:1px solid #bbb;border-radius:4px;font:inherit}
+textarea{width:100%;height:300px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:8px;border:1px solid #bbb;border-radius:4px;resize:vertical}
+.row{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+.row > div{flex:1;min-width:70px}
+button{font:inherit;padding:6px 10px;border:1px solid #aaa;border-radius:5px;background:#fff;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+.hint{font-size:12px;color:var(--muted)}
+#status{font-size:13px;background:#fff;border:1px solid var(--edge);border-radius:5px;padding:8px}
+#status .bad{color:var(--warn)}
+#unplaced{margin:4px 0 0;padding-left:18px}
+#selinfo{font-size:13px;min-height:1.4em}
+main{flex:1;overflow:auto}
+#page{width:8.5in;min-height:11in;background:var(--paper);margin:20px auto;padding:.55in .5in .45in;box-shadow:0 1px 6px rgba(0,0,0,.18);display:flex;flex-direction:column}
+#ptitle{text-align:center;font-size:20px;font-weight:600;margin:0 0 14px}
+#ptitle:empty{display:none}
+#grid{display:grid;margin:0 auto;border-top:1px solid #999;border-left:1px solid #999;user-select:none}
+.cell{position:relative;border-right:1px solid #999;border-bottom:1px solid #999;background:#fff;cursor:pointer}
+.cell.blk{background:#000;cursor:default}
+.cell .n{position:absolute;top:1px;left:3px;font-size:10px;line-height:1}
+.cell .l{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:500;color:#333}
+.cell.lock{background:var(--lock);box-shadow:inset 0 0 0 2px #c99400}
+.cell.sel.lock{box-shadow:inset 0 0 0 2px #c99400}
+.cell .lki{position:absolute;right:2px;bottom:2px;font-size:12px;line-height:1}
+.cell.sel{background:var(--sel)}
+.cell.held{background:#c8f0c8}
+.cell.bad{background:#f6c1bd!important}
+#grid.holding .cell{cursor:copy}
+#grid.hide-letters .cell .l{display:none}
+#unplaced li{cursor:pointer}
+#unplaced li:hover{text-decoration:underline}
+#clues{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;margin-top:26px;font-size:13px}
+#clues h3{margin:0 0 3px;font-size:14px}
+.clue{display:grid;grid-template-columns:22px 1fr;cursor:pointer;padding:0 2px;border-radius:3px}
+.clue:hover{background:#f2f2f2}
+.clue.sel{background:var(--sel)}
+.clue .missing{color:var(--warn);font-style:italic}
+.clue .lk{font-size:10px;margin-left:4px}
+#byline{margin-top:auto;padding-top:20px;text-align:right;font-size:12px}
+@media print{
+  @page{size:letter;margin:.5in}
+  #panel{display:none}
+  body{background:#fff;display:block}
+  main{overflow:visible}
+  #page{margin:0;box-shadow:none;width:auto;min-height:0;padding:0}
+  .cell.lock,.cell.sel,.clue.sel{background:#fff;box-shadow:none}
+  .cell .lki{display:none}
+  .cell.blk{background:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .clue .lk{display:none}
+  body:not(.print-key) #grid .cell .l{display:none}
+  body.print-key #grid .cell .l{display:flex}
+  body:not(.print-key) .clue .ans{display:none}
+  .clue .missing{color:#888}
+}
+</style>
+</head>
+<body>
+<aside id="panel">
+  <h1>Crossword builder</h1>
+  <div>
+    <label for="input">Answers, one per line: <code>ANSWER | clue</code>. Leave the clue off for answers you haven't clued yet. Spaces and hyphens set the enumeration.</label>
+    <textarea id="input" spellcheck="false"></textarea>
+  </div>
+  <div class="row">
+    <div><label for="w">Width</label><input id="w" type="number" min="5" max="25"></div>
+    <div><label for="h">Height</label><input id="h" type="number" min="5" max="25"></div>
+    <div><label for="effort">Fit time (s)</label><input id="effort" type="number" min="0.2" max="20" step="0.5"></div>
+  </div>
+  <div class="row">
+    <div><label for="title">Title</label><input id="title" type="text"></div>
+    <div><label for="by">Byline</label><input id="by" type="text"></div>
+  </div>
+  <div class="row">
+    <button id="fit" class="primary" title="Keeps locked answers where they are and re-places everything else">Fit grid</button>
+    <button id="unlockAll">Unlock all</button>
+    <button id="clear">Clear grid</button>
+  </div>
+  <div id="status"></div>
+  <div>
+    <div id="selinfo" class="hint">Click a square or clue to select an answer.</div>
+    <div class="row" style="margin-top:4px">
+      <button id="lockSel" disabled>Lock (L)</button>
+      <button id="moveSel" disabled>Move (M)</button>
+      <button id="removeSel" disabled>Remove (Del)</button>
+    </div>
+  </div>
+  <div class="row">
+    <label style="display:flex;gap:6px;align-items:center;color:var(--ink);font-size:13px"><input id="show" type="checkbox"> Show answers in grid</label>
+  </div>
+  <div class="row">
+    <button id="print" title="Blank grid with clues">Print puzzle</button>
+    <button id="printKey" title="Grid filled in with the answers">Print answer key</button>
+    <button id="save">Save file</button>
+    <button id="loadBtn">Open file</button>
+    <input id="load" type="file" accept=".json,application/json" hidden>
+  </div>
+  <p class="hint">Locked answers stay put when you press Fit grid. Click a square twice to switch between its across and down answer. Drag a selected answer (or press M) to move it; answers you move by hand get locked. Anything in the way is bumped to the "Not placed" list.</p>
+</aside>
+<main>
+  <div id="page">
+    <div id="ptitle"></div>
+    <div id="grid"></div>
+    <div id="clues"><div id="across"></div><div id="down"></div></div>
+    <div id="byline"></div>
+  </div>
+</main>
+
+<script>
+"use strict";
+const SAMPLE = `# Lines starting with # are ignored.
+ASTRONAUT | Moonwalker in a rush, a tour ending badly (9)
+LILTING | Describes a voice, a little ring dropping a ring (7)
+OCTOPUS | Eight-armed creature, cop out disturbed by us (7)
+DEBTOR | One in the red, robbed after a fashion with T (6)
+SING ALONG | Join in? Chanting a long time (4,5)
+PARADOX | Two doctors and a bull? That's a contradiction (7)
+ENZYME
+CATALYST
+TUBE | Inserted tube, initially "tight under body's entrance" (4)
+OPERA
+LADDER
+TRIO | Outlaw musical group never finished (3)
+GRAND
+WAFFLE
+SNAKE
+SPORT
+ORBIT
+VIOLIN
+SPROUT
+ALMOND
+EVEN
+STIR
+AZURE
+`;
+
+const $ = s => document.querySelector(s);
+const state = {
+  text: SAMPLE, W: 13, H: 13, effort: 1.5,
+  title: "", byline: "Cryptic by …", show: true,
+  placements: [],   // {key, r, c, dir (0 across, 1 down), locked}
+};
+let selKey = null;
+
+/* ---------- parsing ---------- */
+function enumeration(ans) {
+  const parts = [];
+  for (const tok of ans.trim().split(/(\s+|-)/)) {
+    if (!tok) continue;
+    if (/^\s+$/.test(tok)) parts.push(",");
+    else if (tok === "-") parts.push("-");
+    else { const n = tok.replace(/[^A-Za-z]/g, "").length; if (n) parts.push(String(n)); }
+  }
+  return "(" + parts.join("").replace(/^[,-]+|[,-]+$/g, "") + ")";
+}
+function parse(text) {
+  const entries = [], seen = {};
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const bar = line.indexOf("|");
+    const ans = (bar < 0 ? line : line.slice(0, bar)).trim();
+    let clue = bar < 0 ? "" : line.slice(bar + 1).trim();
+    const letters = ans.toUpperCase().replace(/[^A-Z]/g, "");
+    if (letters.length < 2) continue;
+    seen[letters] = (seen[letters] || 0) + 1;
+    const key = letters + "#" + seen[letters];
+    if (clue && !/\([\d,\- ]+\)\s*$/.test(clue)) clue += " " + enumeration(ans);
+    entries.push({ key, ans, letters, clue, enumr: enumeration(ans) });
+  }
+  return entries;
+}
+
+/* ---------- grid model ---------- */
+function emptyGrid(W, H) { return { W, H, L: new Array(W * H).fill(null), D: new Uint8Array(W * H) }; }
+function at(g, r, c) { return (r < 0 || c < 0 || r >= g.H || c >= g.W) ? null : g.L[r * g.W + c]; }
+// Returns number of crossings if the word fits at (r,c,dir), or -1 if not.
+function check(g, w, r, c, dir) {
+  const dr = dir, dc = 1 - dir, n = w.length;
+  if (r < 0 || c < 0 || r + dr * (n - 1) >= g.H || c + dc * (n - 1) >= g.W) return -1;
+  if (at(g, r - dr, c - dc) !== null || at(g, r + dr * n, c + dc * n) !== null) return -1;
+  let x = 0;
+  for (let i = 0; i < n; i++) {
+    const rr = r + dr * i, cc = c + dc * i, idx = rr * g.W + cc, L = g.L[idx];
+    if (L !== null) {
+      if (L !== w[i] || (g.D[idx] & (1 << dir))) return -1;
+      x++;
+    } else if (at(g, rr - dc, cc - dr) !== null || at(g, rr + dc, cc + dr) !== null) return -1;
+  }
+  return x;
+}
+function put(g, w, r, c, dir) {
+  const dr = dir, dc = 1 - dir;
+  for (let i = 0; i < w.length; i++) {
+    const idx = (r + dr * i) * g.W + (c + dc * i);
+    g.L[idx] = w[i]; g.D[idx] |= 1 << dir;
+  }
+}
+function candidates(g, w) {
+  const out = [], seen = new Set();
+  for (let idx = 0; idx < g.L.length; idx++) {
+    const L = g.L[idx]; if (L === null) continue;
+    const r = Math.floor(idx / g.W), c = idx % g.W;
+    for (let i = 0; i < w.length; i++) {
+      if (w[i] !== L) continue;
+      for (const dir of [0, 1]) {
+        if (g.D[idx] & (1 << dir)) continue;
+        const sr = r - dir * i, sc = c - (1 - dir) * i, k = sr + "," + sc + "," + dir;
+        if (seen.has(k)) continue; seen.add(k);
+        const x = check(g, w, sr, sc, dir);
+        if (x > 0) out.push({ r: sr, c: sc, dir, x });
+      }
+    }
+  }
+  return out;
+}
+
+// Rebuild a grid from placements; drops any that no longer fit.
+function build(placements, byKey, W, H) {
+  const g = emptyGrid(W, H), kept = [];
+  for (const p of placements) {
+    const e = byKey[p.key]; if (!e) continue;
+    if (check(g, e.letters, p.r, p.c, p.dir) < 0) continue;
+    put(g, e.letters, p.r, p.c, p.dir); kept.push(p);
+  }
+  return { g, kept };
+}
+
+/* ---------- auto-fit ---------- */
+// Greedy fill: repeatedly place the (answer, spot) pair that scores best:
+// more crossings, longer answers, nearer the centre, plus some randomness.
+function greedyFill(g, placed, todo, noise) {
+  const W = g.W, H = g.H, cr = (H - 1) / 2, cc = (W - 1) / 2;
+  todo = todo.slice();
+  const jitter = Object.fromEntries(todo.map(e => [e.key, Math.random() * noise]));
+  while (todo.length) {
+    let best = null, bs = -Infinity;
+    if (placed.length === 0) {
+      todo.sort((a, b) => b.letters.length + jitter[b.key] - a.letters.length - jitter[a.key]);
+      for (const e of todo) {
+        const dir = Math.random() < .5 ? 0 : 1, n = e.letters.length;
+        if (n > (dir ? H : W)) continue;
+        const r = dir ? Math.floor((H - n) / 2) : Math.round(cr + (Math.random() * 4 - 2));
+        const c = dir ? Math.round(cc + (Math.random() * 4 - 2)) : Math.floor((W - n) / 2);
+        if (check(g, e.letters, r, c, dir) >= 0) { best = { e, r, c, dir }; break; }
+      }
+    } else {
+      for (const e of todo) {
+        const n = e.letters.length;
+        for (const o of candidates(g, e.letters)) {
+          const mr = o.r + o.dir * (n - 1) / 2, mc = o.c + (1 - o.dir) * (n - 1) / 2;
+          const s = o.x * 4 + n * 0.6 + jitter[e.key] - (Math.abs(mr - cr) + Math.abs(mc - cc)) * 0.1 + Math.random() * noise;
+          if (s > bs) { bs = s; best = { e, ...o }; }
+        }
+      }
+    }
+    if (!best) break;
+    put(g, best.e.letters, best.r, best.c, best.dir);
+    placed.push({ key: best.e.key, r: best.r, c: best.c, dir: best.dir, locked: false });
+    todo.splice(todo.indexOf(best.e), 1);
+  }
+  return placed;
+}
+// Number of separate connected pieces of letters in the grid.
+function pieces(g) {
+  const seen = new Uint8Array(g.L.length); let n = 0;
+  for (let s = 0; s < g.L.length; s++) {
+    if (g.L[s] === null || seen[s]) continue;
+    n++; const st = [s]; seen[s] = 1;
+    while (st.length) {
+      const i = st.pop(), r = Math.floor(i / g.W), c = i % g.W;
+      for (const [rr, cc] of [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]]) {
+        if (rr < 0 || cc < 0 || rr >= g.H || cc >= g.W) continue;
+        const j = rr * g.W + cc;
+        if (g.L[j] !== null && !seen[j]) { seen[j] = 1; st.push(j); }
+      }
+    }
+  }
+  return n;
+}
+function scoreOf(g, placed) {
+  let crossings = 0, filled = 0;
+  for (let i = 0; i < g.D.length; i++) { if (g.D[i] === 3) crossings++; if (g.L[i]) filled++; }
+  return placed.length * 1000 + crossings * 6 + filled - Math.max(0, pieces(g) - 1) * 1500;
+}
+function evaluate(entries, byKey, placed, W, H) {
+  const { g, kept } = build(placed, byKey, W, H);
+  const done = new Set(kept.map(p => p.key));
+  const full = greedyFill(g, kept.map(p => ({ ...p })), entries.filter(e => !done.has(e.key)), 2.5);
+  return { placed: full, score: scoreOf(g, full) };
+}
+// Put answer e at (r,c,dir), knocking out unlocked answers in its way and putting back
+// any of those that still fit. Returns {result, lost} or null if it can't go there.
+function forcePlaceAt(e, placed, byKey, W, H, r, c, dir, lockNew) {
+  const n = e.letters.length, dr = dir, dc = 1 - dir;
+  if (r < 0 || c < 0 || r + dr * (n - 1) >= H || c + dc * (n - 1) >= W) return null;
+  const zone = new Set();
+  const add = (rr, cc) => { if (rr >= 0 && cc >= 0 && rr < H && cc < W) zone.add(rr * W + cc); };
+  add(r - dr, c - dc); add(r + dr * n, c + dc * n);
+  for (let i = 0; i < n; i++) { const rr = r + dr * i, cc = c + dc * i; add(rr, cc); add(rr - dc, cc - dr); add(rr + dc, cc + dr); }
+  const touches = p => {
+    const m = byKey[p.key].letters.length;
+    for (let i = 0; i < m; i++) if (zone.has((p.r + p.dir * i) * W + p.c + (1 - p.dir) * i)) return true;
+    return false;
+  };
+  const hit = placed.filter(p => !p.locked && touches(p));
+  const { g, kept } = build(placed.filter(p => !hit.includes(p)), byKey, W, H);
+  if (check(g, e.letters, r, c, dir) < 0) return null;
+  put(g, e.letters, r, c, dir);
+  const result = kept.concat([{ key: e.key, r, c, dir, locked: !!lockNew }]), lost = [];
+  for (const p of hit) {
+    if (check(g, byKey[p.key].letters, p.r, p.c, p.dir) >= 0) { put(g, byKey[p.key].letters, p.r, p.c, p.dir); result.push(p); }
+    else lost.push(p.key);
+  }
+  return { result, lost };
+}
+// Used by the fitter: try random spots for a missing answer and keep the one that costs least.
+function forceIn(e, placed, byKey, W, H) {
+  const n = e.letters.length;
+  let best = null, bestLost = Infinity;
+  for (let t = 0; t < 25; t++) {
+    const dir = Math.random() < .5 ? 0 : 1;
+    if (n > (dir ? H : W)) continue;
+    const r = Math.floor(Math.random() * (H - dir * (n - 1))), c = Math.floor(Math.random() * (W - (1 - dir) * (n - 1)));
+    const f = forcePlaceAt(e, placed, byKey, W, H, r, c, dir);
+    if (!f) continue;
+    const cost = f.lost.length + Math.random();
+    if (cost < bestLost) { bestLost = cost; best = f.result; }
+  }
+  return best;
+}
+// Fitting = random greedy restarts, then "ruin and rebuild": knock out a few unlocked
+// answers (often a block of the grid), refill greedily, keep the change if it's no worse.
+function autofit() {
+  const entries = parse(state.text);
+  const byKey = Object.fromEntries(entries.map(e => [e.key, e]));
+  const locked = state.placements.filter(p => p.locked && byKey[p.key]);
+  const W = state.W, H = state.H;
+  const t0 = performance.now(), budget = state.effort * 1000;
+  let best = null;
+  for (let i = 0; i < 30; i++) {
+    const a = evaluate(entries, byKey, locked, W, H);
+    if (!best || a.score > best.score) best = a;
+  }
+  let cur = best;
+  while (cur.placed.length < entries.length || performance.now() - t0 < budget * 0.5) {
+    if (performance.now() - t0 > budget) break;
+    const free = cur.placed.filter(p => !p.locked);
+    if (!free.length) break;
+    let keep;
+    const missing = entries.filter(e => !cur.placed.some(p => p.key === e.key));
+    if (missing.length && Math.random() < 0.5) {
+      keep = forceIn(missing[Math.floor(Math.random() * missing.length)], cur.placed, byKey, W, H);
+      if (!keep) continue;
+    } else if (Math.random() < 0.5) {
+      // drop every unlocked answer touching a random rectangle
+      const h = 2 + Math.floor(Math.random() * 4), w = 2 + Math.floor(Math.random() * 4);
+      const r0 = Math.floor(Math.random() * (H - h + 1)), c0 = Math.floor(Math.random() * (W - w + 1));
+      keep = cur.placed.filter(p => {
+        if (p.locked) return true;
+        const n = byKey[p.key].letters.length, r1 = p.r + p.dir * (n - 1), c1 = p.c + (1 - p.dir) * (n - 1);
+        return r1 < r0 || p.r >= r0 + h || c1 < c0 || p.c >= c0 + w;
+      });
+    } else {
+      const k = 1 + Math.floor(Math.random() * Math.min(4, free.length));
+      const drop = new Set(free.sort(() => Math.random() - .5).slice(0, k).map(p => p.key));
+      keep = cur.placed.filter(p => !drop.has(p.key));
+    }
+    const a = evaluate(entries, byKey, keep, W, H);
+    // annealing: early on, sometimes accept a worse grid to escape dead ends
+    const temp = 5 + 300 * Math.max(0, 1 - (performance.now() - t0) / budget);
+    if (a.score >= cur.score + temp * Math.log(Math.random())) cur = a;
+    if (cur.score > best.score) best = cur;
+  }
+  state.placements = best.placed.map(p => ({ ...p, locked: !!p.locked }));
+  if (selKey && !state.placements.some(p => p.key === selKey)) selKey = null;
+  save(); render();
+}
+
+/* ---------- numbering & rendering ---------- */
+function layout(preview) {
+  const entries = parse(state.text);
+  const byKey = Object.fromEntries(entries.map(e => [e.key, e]));
+  const { g, kept } = build(preview || state.placements, byKey, state.W, state.H);
+  if (!preview) state.placements = kept;
+  const starts = [...new Set(kept.map(p => p.r * g.W + p.c))].sort((a, b) => a - b);
+  const num = Object.fromEntries(starts.map((s, i) => [s, i + 1]));
+  const words = kept.map(p => ({ ...p, e: byKey[p.key], n: num[p.r * g.W + p.c] })).sort((a, b) => a.n - b.n);
+  const placedKeys = new Set(kept.map(p => p.key));
+  const unplaced = entries.filter(e => !placedKeys.has(e.key));
+  return { g, num, words, unplaced, entries };
+}
+function cellsOf(w) {
+  const out = [];
+  for (let i = 0; i < w.e.letters.length; i++) out.push((w.r + w.dir * i) * state.W + w.c + (1 - w.dir) * i);
+  return out;
+}
+const esc = s => s.replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+
+let current = null;
+const gridEl = $("#grid");
+// A word being moved by hand: {key, dir, grab (which letter is under the pointer), from (original placement or null)}
+let held = null, hoverI = null, preview = null;
+function computePreview() {
+  preview = null;
+  if (!held || hoverI === null) return;
+  const entries = parse(state.text), byKey = Object.fromEntries(entries.map(e => [e.key, e]));
+  const e = byKey[held.key]; if (!e) { held = null; return; }
+  const W = state.W, r = Math.floor(hoverI / W) - held.dir * held.grab, c = hoverI % W - (1 - held.dir) * held.grab;
+  const others = state.placements.filter(p => p.key !== held.key);
+  preview = forcePlaceAt(e, others, byKey, W, state.H, r, c, held.dir, true) || { bad: true, result: others, lost: [] };
+}
+function render() {
+  computePreview();
+  current = layout(preview && preview.result);
+  const { g, num, words, unplaced, entries } = current;
+  const size = Math.min(40, Math.floor(520 / Math.max(g.W, g.H)));
+  const grid = $("#grid");
+  grid.style.gridTemplateColumns = `repeat(${g.W}, ${size}px)`;
+  grid.style.gridAutoRows = size + "px";
+  const lockCells = new Set(), selCells = new Set(), lockStarts = new Set();
+  for (const w of words) {
+    if (w.locked) { cellsOf(w).forEach(i => lockCells.add(i)); lockStarts.add(cellsOf(w).at(-1)); }
+    if (w.key === (held ? held.key : selKey)) cellsOf(w).forEach(i => selCells.add(i));
+  }
+  grid.classList.toggle("holding", !!held);
+  grid.classList.toggle("hide-letters", !state.show);
+  let html = "";
+  for (let i = 0; i < g.L.length; i++) {
+    if (g.L[i] === null) { html += `<div class="cell blk${preview && preview.bad && i === hoverI ? " bad" : ""}" data-i="${i}"></div>`; continue; }
+    const cls = ((preview && preview.bad && i === hoverI) ? " bad" : selCells.has(i) ? (held ? " held" : " sel") : "") + (lockCells.has(i) ? " lock" : "");
+    html += `<div class="cell${cls}" data-i="${i}">${num[i] ? `<span class="n">${num[i]}</span>` : ""}` +
+      `<span class="l" style="font-size:${Math.round(size * .5)}px">${g.L[i]}</span>` +
+      (lockStarts.has(i) ? `<span class="lki" title="Locked">🔒</span>` : "") + `</div>`;
+  }
+  grid.innerHTML = html;
+
+  const list = (dir, title) => `<h3>${title}</h3>` + words.filter(w => w.dir === dir).map(w =>
+    `<div class="clue${w.key === selKey ? " sel" : ""}" data-key="${esc(w.key)}"><span>${w.n}.</span><span>` +
+    (w.e.clue ? esc(w.e.clue) : `<span class="missing"><span class="ans">${esc(w.e.ans.toUpperCase())} — </span>needs a clue ${w.e.enumr}</span>`) +
+    (w.locked ? `<span class="lk" title="Locked">🔒</span>` : "") + `</span></div>`).join("");
+  $("#across").innerHTML = list(0, "Across");
+  $("#down").innerHTML = list(1, "Down");
+  $("#ptitle").textContent = state.title;
+  $("#byline").textContent = state.byline;
+
+  const crossings = g.D.reduce((a, d) => a + (d === 3), 0);
+  const unclued = words.filter(w => !w.e.clue).length;
+  $("#status").innerHTML =
+    `<b>${words.length}</b> of ${entries.length} answers placed · ${crossings} crossings · ${words.filter(w => w.locked).length} locked` +
+    (unclued ? `<br><span class="bad">${unclued} placed answer${unclued > 1 ? "s" : ""} still need${unclued > 1 ? "" : "s"} a clue</span>` : "") +
+    (unplaced.length ? `<br><span class="bad">Not placed</span> <span class="hint">(click one to place it by hand)</span><ul id="unplaced">${unplaced.map(e => `<li data-key="${esc(e.key)}">${esc(e.ans)} ${e.enumr}</li>`).join("")}</ul>` : "");
+
+  const sel = words.find(w => w.key === selKey);
+  if (held) {
+    const e = entries.find(e => e.key === held.key);
+    $("#selinfo").innerHTML = `Moving <b>${esc(e ? e.ans.toUpperCase() : "")}</b> ${held.dir ? "down" : "across"}. ` +
+      (preview && preview.bad ? `<span class="bad">It doesn't fit there.</span>` :
+       preview && preview.lost.length ? `<span class="bad">Dropping here bumps ${preview.lost.map(k => esc((entries.find(e => e.key === k) || {ans: k}).ans.toUpperCase())).join(", ")}</span> (they'll be put back elsewhere if they fit).` :
+       preview ? "Click to drop it here." : "Point at a square.") +
+      ` <span class="hint">R turns it, Esc cancels.</span>`;
+    $("#lockSel").disabled = $("#removeSel").disabled = $("#moveSel").disabled = true;
+    return;
+  }
+  $("#moveSel").disabled = !sel;
+  $("#selinfo").innerHTML = sel ? `Selected: <b>${sel.n} ${sel.dir ? "Down" : "Across"}</b>, ${esc(sel.e.ans.toUpperCase())}${sel.locked ? " (locked)" : ""}` : "Click a square or clue to select an answer.";
+  $("#lockSel").disabled = $("#removeSel").disabled = !sel;
+  $("#lockSel").textContent = sel && sel.locked ? "Unlock (L)" : "Lock (L)";
+}
+
+/* ---------- interaction ---------- */
+function cellAt(ev) {
+  const b = gridEl.getBoundingClientRect();
+  const c = Math.floor((ev.clientX - b.left) / (b.width / state.W)), r = Math.floor((ev.clientY - b.top) / (b.height / state.H));
+  return (r < 0 || c < 0 || r >= state.H || c >= state.W) ? null : r * state.W + c;
+}
+function pickUp(key, dir, grab) {
+  held = { key, dir, grab }; selKey = key; render();
+}
+function drop() {
+  if (!held) return;
+  if (preview && !preview.bad) {
+    // keep everything where it is, but try to slot bumped/unplaced answers back in
+    const entries = parse(state.text), byKey = Object.fromEntries(entries.map(e => [e.key, e]));
+    const { g, kept } = build(preview.result, byKey, state.W, state.H);
+    const done = new Set(kept.map(p => p.key));
+    state.placements = greedyFill(g, kept, entries.filter(e => !done.has(e.key)), 0);
+    selKey = held.key; save();
+  }
+  held = null; preview = null; render();
+}
+function cancelHold() { if (held) { held = null; preview = null; render(); } }
+let press = null;   // pointer pressed on a selected word: may turn into a drag
+gridEl.addEventListener("pointerdown", ev => {
+  const i = cellAt(ev); if (i === null || held) return;
+  const w = current.words.find(w => w.key === selKey && cellsOf(w).includes(i));
+  if (w) { press = { i, w }; ev.preventDefault(); }
+});
+gridEl.addEventListener("pointermove", ev => {
+  const i = cellAt(ev);
+  if (press && i !== null && i !== press.i) {
+    // the letter that was grabbed stays under the pointer while dragging
+    const { w, i: i0 } = press; press = null;
+    held = { key: w.key, dir: w.dir, grab: cellsOf(w).indexOf(i0), drag: true };
+    selKey = w.key;
+  }
+  if (held && i !== hoverI) { hoverI = i; render(); }
+});
+gridEl.addEventListener("pointerleave", () => { if (held && !held.drag) { hoverI = null; render(); } });
+document.addEventListener("pointerup", ev => {
+  if (held && held.drag) { drop(); press = null; return; }
+  press = null;
+});
+gridEl.addEventListener("click", ev => {
+  const i = cellAt(ev); if (i === null) return;
+  if (held) { hoverI = i; render(); drop(); return; }
+  const hits = current.words.filter(w => cellsOf(w).includes(i)).sort((a, b) => a.dir - b.dir);
+  if (!hits.length) { selKey = null; render(); return; }
+  const cur = hits.findIndex(w => w.key === selKey);
+  selKey = hits[(cur + 1) % hits.length].key;
+  render();
+});
+$("#status").addEventListener("click", ev => {
+  const li = ev.target.closest("#unplaced li"); if (!li) return;
+  pickUp(li.dataset.key, 0, 0);
+});
+function moveSel() {
+  const w = current.words.find(w => w.key === selKey); if (!w) return;
+  pickUp(w.key, w.dir, 0);
+}
+document.querySelector("#clues").addEventListener("click", ev => {
+  const el = ev.target.closest(".clue"); if (!el) return;
+  selKey = el.dataset.key; render();
+});
+function toggleLock() {
+  const p = state.placements.find(p => p.key === selKey); if (!p) return;
+  p.locked = !p.locked; save(); render();
+}
+function removeSel() {
+  state.placements = state.placements.filter(p => p.key !== selKey); selKey = null; save(); render();
+}
+$("#lockSel").onclick = toggleLock;
+$("#removeSel").onclick = removeSel;
+$("#moveSel").onclick = moveSel;
+document.addEventListener("keydown", ev => {
+  if (ev.target.matches("input,textarea")) return;
+  if (held) {
+    if (ev.key === "Escape") cancelHold();
+    else if (ev.key === "r" || ev.key === "R") { held.dir = 1 - held.dir; render(); }
+    return;
+  }
+  if (ev.key === "l" || ev.key === "L") toggleLock();
+  else if (ev.key === "m" || ev.key === "M") moveSel();
+  else if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); removeSel(); }
+  else if (ev.key === "Escape") { selKey = null; render(); }
+});
+$("#fit").onclick = () => { $("#fit").disabled = true; $("#fit").textContent = "Fitting…"; setTimeout(() => { autofit(); $("#fit").disabled = false; $("#fit").textContent = "Fit grid"; }, 20); };
+$("#unlockAll").onclick = () => { state.placements.forEach(p => p.locked = false); save(); render(); };
+$("#clear").onclick = () => { state.placements = []; selKey = null; save(); render(); };
+function printIt(key) {
+  document.body.classList.toggle("print-key", key);
+  window.print();
+  setTimeout(() => document.body.classList.remove("print-key"), 500);
+}
+$("#print").onclick = () => printIt(false);
+$("#printKey").onclick = () => printIt(true);
+
+const bind = (id, prop, num) => {
+  const el = $(id);
+  el.addEventListener("input", () => {
+    if (el.type === "checkbox") state[prop] = el.checked;
+    else if (num) { const v = parseFloat(el.value); if (!isNaN(v)) state[prop] = v; }
+    else state[prop] = el.value;
+    if (prop === "W" || prop === "H") state[prop] = Math.max(3, Math.min(25, Math.round(state[prop])));
+    save(); render();
+  });
+};
+bind("#input", "text"); bind("#w", "W", 1); bind("#h", "H", 1); bind("#effort", "effort", 1);
+bind("#title", "title"); bind("#by", "byline"); bind("#show", "show");
+
+/* ---------- persistence ---------- */
+function save() { try { localStorage.setItem("crossword-builder", JSON.stringify(state)); } catch (e) {} }
+function syncInputs() {
+  $("#input").value = state.text; $("#w").value = state.W; $("#h").value = state.H; $("#effort").value = state.effort;
+  $("#title").value = state.title; $("#by").value = state.byline; $("#show").checked = state.show;
+}
+$("#save").onclick = () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (state.title || "crossword").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") + ".json";
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("#loadBtn").onclick = () => $("#load").click();
+$("#load").onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  try { Object.assign(state, JSON.parse(await f.text())); selKey = null; syncInputs(); save(); render(); }
+  catch (e) { alert("Couldn't read that file: " + e.message); }
+  ev.target.value = "";
+};
+try { const s = JSON.parse(localStorage.getItem("crossword-builder")); if (s) Object.assign(state, s); } catch (e) {}
+syncInputs();
+if (!state.placements.length) autofit(); else render();
+</script>
+</body>
+</html>
