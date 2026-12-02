@@ -1,6 +1,6 @@
 # Cryptic crossword builder
 
-A local, single-file builder for cryptic crosswords with freeform (non-symmetric) grids. Use it at https://eflynch.github.io/cryptic-crossword/ or open `index.html` locally; nothing to install.
+A local, single-file builder for cryptic crosswords with freeform (non-symmetric) grids. Use it at https://eflynch.github.io/grid-maker/ or open `index.html` locally; nothing to install.
 
 ## Using it
 
